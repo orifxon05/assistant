@@ -11,20 +11,16 @@
    - Har bir suhbatdosh uchun kunlik limit va kontakt filtrlari (faqat tanlanganlarga yoki tanlanganlardan tashqari hammaga).
    - Suhbat yakunlangach, egasiga 3 soniyada tushunarli **ixcham hisobot** tayyorlab yuboradi.
 
-2. **⚙️ To'liq Telegram Boshqaruvi:**
+2. **⚙️ Telegram Boshqaruvi (Telegram API ruxsat bergan doirada):**
    - Profil, bio, ism-familiya, username, fotosuratlar.
+   - Xabarlarni oddiy yoki qalin, kursiv, tagi/ustidan chiziqli, spoiler va kod ko'rinishida yuborish.
+   - O'z xabarini tahrirlash, boshqa xabarga javob berish, xabarga emoji reaksiya qo'yish/olish, xabarni kelajak vaqtiga rejalash.
+   - Rasm, video, audio va hujjatlarni bot chatiga yuklab, tasdiqdan keyin kontaktga yuborish (Bot API yuklab olish limiti: 20 MB).
    - Maxfiylik va xavfsizlik (2FA holati, seanslar, bloklanganlar).
    - Chat papkalari (folderlar), kanallar, guruhlar, bildirishnomalar va akkaunt TTL boshqaruvi.
 
 3. **🔄 Avtomatik Yangilanish (OTA):**
    - Kodlardagi yangilanishlarni GitHub orqali bot menyusidan bir tugma orqali yoki Termux terminalidan tortib olish.
-
-4. **🎨 Stiker Ustaxonasi (Sticker Studio):**
-   - Rasmlardan Telegram stikerlari yaratish (ob'yektni fondan ajratish, oq stiker konturi).
-   - Dumaloq (Circle) va yumaloq burchakli (Rounded) stikerlar.
-   - GIF animatsion stikerlar (pulsatsiya, silkinish, aylanish, yurak urishi).
-   - Ovozli stikerlar (Sound Stickers) — stiker va ovozli xabarni birgalikda yuborish.
-   - Telegram stiker to‘plamiga to‘g‘ridan-to‘g‘ri qo‘shish (`createNewStickerSet`, `addStickerToSet`).
 
 ---
 
@@ -66,7 +62,19 @@ bash update.sh
 * `jarvis` — Botni ishga tushirish
 * `jarvis update` — GitHub'dan yangilanishlarni olish
 * `/menu` — Telegramda boshqaruv menyusini ochish
-* `/stiker` — Shaxsiy stiker ustaxonasi va to‘plamni ochish
 * `/version` — Versiya va tizim holatini tekshirish
 * `/update` — Tizimni yangilash
+
+## 🤖 AI sozlamasi va maxfiylik
+
+- AI so'rovlari OpenRouter'ning `openrouter/free` routeridan o'tadi; u mavjud tekin modellar orasidan tanlaydi. Model, tezlik va limitlar o'zgarishi yoki tekin modellar vaqtincha band bo'lishi mumkin. Pullik Groq provider avtomatik chaqirilmaydi.
+- Kalitni `.env` faylidagi `OPENROUTER_API_KEY` maydoniga kiriting; kalitni repo'ga joylamang.
+- Suhbat matni javob yaratish uchun OpenRouter'ga yuboriladi. Maxfiy ma'lumotlarni xabarlarga kiritmang.
+- Avtojavob o'zini Jarvis — egasining avtomatik yordamchisi deb tanishtirishi kerak; o'zini inson yoki akkaunt egasi deb ko'rsatmasligi lozim.
+- Telefon, manzil va boshqa shaxsiy ma'lumot so'rovlari AI'ga yuborilmaydi; avtojavob muloyim tarzda egasidan so'rashni taklif qiladi. Telefon raqami faqat egasi aniq kontakt nomini ko'rsatib ruxsat so'raganda va tasdiqlash tugmasini bosganda ulashilishi mumkin.
+- Masalan, `Oydinaga telefon raqamimni bir marta berishga ruxsat ber` deb so'rang. Tasdiqdan keyin ruxsat 24 soat amal qiladi; Oydina telefon raqamini aniq so'raganda, raqam bir marta yuboriladi. Boshqa kontaktlar yoki boshqa shaxsiy ma'lumotlar uchun ruxsat berilmaydi.
+- Ruxsatni `telefon raqamimni ulashish ruxsatini bekor qil` deb bekor qiling. Ulashilgan raqam AI suhbat tarixiga, mahalliy avtojavob tarixiga yoki ilova loglariga yozilmaydi; Telegram yuborilgan xabarni o'sha chat tarixida saqlashi mumkin.
+- Telegramdagi yuborish yoki sozlamani o'zgartirish kabi tasdiqlash tugmalari 10 daqiqadan keyin yaroqsiz bo'ladi.
+- Xabarlarni formatlash faqat yuborilayotgan matnning ko'rinishiga ta'sir qiladi. Telegram ilovasining interfeys shriftini/o'lchamini bot o'zgartira olmaydi; buni Telegram ilovasining o'z Settings > Chat Settings bo'limidan sozlang.
+- Media yuborish uchun avval `X faylini Y ga yubor` deb so'rang, so'ng faylni Jarvis bot chatiga yuklang va yuborishni tasdiqlang. Xabarni tahrirlash, reply yoki reaksiya qo'yishda bot mos xabarni aniq topib, bajarishdan oldin tasdiq ko'rsatadi.
 

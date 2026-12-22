@@ -15,7 +15,7 @@ pip install --upgrade pip
 if [ -f "requirements.txt" ]; then
     pip install -r requirements.txt
 else
-    pip install requests python-dotenv telethon rapidfuzz Pillow
+    pip install requests python-dotenv telethon rapidfuzz
 fi
 
 echo ""
@@ -34,7 +34,7 @@ if [ -f "orifxon_session.session" ] || [ -f "jarvis_session.session" ]; then
 fi
 
 read -p "Telegram Bot Token (BotFather'dan): " BOT_TOKEN
-read -p "Groq API Key (console.groq.com): " GROQ_KEY
+read -p "OpenRouter API Key (openrouter.ai/keys, tekin model router uchun): " OPENROUTER_KEY
 read -p "Telegram API ID (my.telegram.org - 7-8 xonali son): " API_ID
 
 while [ -n "$API_ID" ] && [ "$API_ID" -gt 2147483647 ] 2>/dev/null; do
@@ -51,13 +51,14 @@ OWNER_NAME=${OWNER_NAME:-Foydalanuvchi}
 
 cat > .env << ENVEOF
 TELEGRAM_BOT_TOKEN=$BOT_TOKEN
-GROQ_API_KEY=$GROQ_KEY
+OPENROUTER_API_KEY=$OPENROUTER_KEY
 TELEGRAM_API_ID=$API_ID
 TELEGRAM_API_HASH=$API_HASH
 ADMIN_ID=$ADMIN_ID
 OWNER_NAME=$OWNER_NAME
 SESSION_NAME=jarvis_session
 ENVEOF
+chmod 600 .env
 
 echo ""
 echo "✅ .env fayli muvaffaqiyatli yaratildi!"

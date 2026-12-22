@@ -2,16 +2,39 @@ import os
 import re
 import json
 import asyncio
+import sys
+import time
 import requests
 from dotenv import load_dotenv
 from telethon import TelegramClient, events
 from telethon.errors import FloodWaitError
 from rapidfuzz import process, fuzz
+from ai_provider import call_ai
+from chat_actions import (
+    LAST_MESSAGE_HINTS,
+    MAX_BOT_DOWNLOAD_BYTES,
+    download_telegram_file,
+    edit_telegram_message,
+    extract_media_attachment,
+    matching_messages,
+    parse_scheduled_at,
+    reply_to_telegram_message,
+    schedule_telegram_message,
+    send_telegram_media,
+    set_telegram_message_reaction,
+)
+from confirmations import attach_confirmation_token, is_confirmation_valid
+from message_formatting import format_telegram_message
+from privacy import (
+    PHONE_SHARE_TTL_SECONDS,
+    is_personal_information_request,
+    is_phone_number_request,
+    phone_share_permission_status,
+)
 
 load_dotenv()
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 try:
     API_ID = int(os.getenv("TELEGRAM_API_ID", "0"))
@@ -81,8 +104,14 @@ QAT'IY QOIDALAR:
    - So'ngi chatlar ro'yxati -> 'get_recent_chats'
    - Biror kontakt bilan so'ngi yozishmalar -> 'get_chat_history_with'
    - Xabarni o'chirish -> 'request_delete_message'
+   - Xabarni formatlab yuborish (qalin/kursiv/tagi chizilgan/ustidan chiziq/spoiler/kod) -> 'request_send_message' va mos 'formatting' qiymatini tanla; format so'ralmasa oddiy matn yubor.
+   - O'zing yuborgan xabarni tahrirlash -> 'request_edit_message'; boshqa xabarga javob berish -> 'request_reply_message'; xabarga emoji reaksiya qo'yish/olish -> 'request_react_to_message'. Xabarni noyob matn bo'lagi yoki 'oxirgi xabar' orqali top.
+   - Kelajak vaqtiga xabar rejalash -> 'request_schedule_message'; vaqt noaniq bo'lsa, kun va soatni so'ra. Vaqt O'zbekiston vaqti (UTC+5).
+   - Faylni chatga yuborish -> 'request_send_media'; avval kontakt va izohni aniqlab, egasidan faylni bot chatiga yuborishni so'ra. Fayl kelgach yuborishdan oldin tasdiq ol.
    - Kontaktlar ro'yxati -> 'get_contacts_list', yangi kontakt qo'shish -> 'request_add_contact', o'chirish -> 'request_delete_contact'
    - Telefon raqam berilsa (lichkasini topish, ochish, saqlash) -> 'open_chat_by_phone'
+   - {name} telefon raqamini aniq ko'rsatilgan kontaktga bir marta ulashishga ruxsat bersa -> 'request_share_phone_once'; ruxsatni bekor qilish -> 'revoke_phone_share_once'
+   - Telefon raqamini ulashishga ruxsat faqat {name}ning aniq buyrug'i bilan beriladi; kimga berilishi noaniq bo'lsa, aniqlashtir. Boshqa shaxsiy ma'lumotlarga ruxsat bermagin.
    - Kontaktni bloklash -> 'request_block_contact', blokdan chiqarish -> 'request_unblock_contact', spam qilish/shikoyat qilish -> 'request_report_spam', bloklanganlar -> 'get_blocked_contacts'
    - Faol seanslar (kirilgan qurilmalar) -> 'get_active_sessions', seansni o'chirish -> 'request_terminate_session'
    - Barcha maxfiylik sozlamalari -> 'get_all_privacy', o'zgartirish -> 'request_set_privacy'
@@ -102,11 +131,11 @@ QAT'IY QOIDALAR:
    - Auto-delete sozlamasi (xabar o'z-o'zidan o'chishi) -> 'get_auto_delete_setting', o'rnatish -> 'request_set_auto_delete'
    - Maxfiy kontent (sensitive content) -> 'get_content_settings', o'zgartirish -> 'request_set_content_settings'
    - Akkaunt tilini o'zgartirish -> 'request_change_language'
- 7. HECH QACHON RAD ETMA:
-   - {name} Telegram ichidagi biror ish qilishni buyursa, HECH QACHON "Men buni qila olmayman", "Bu funksiya mavjud emas", "Bu imkonsiz" kabi rad javoblarni berma!
-   - Avval mavjud funksiyalar orasidan tegishlisini qidir va chaqir.
-   - Agar mavjud funksiya topilmasa ham, natijani izoh bilan tushuntir — lekin har doim harakat qilib ko'r.
-   - Faqat haqiqatan ham server-tomondan (API orqali) imkonsiz bo'lsa (masalan client-side sozlama — fon rasmi, tungi rejim, animatsiyalar, quvvat tejash), nima uchun imkonsiz ekanligini QISQA va TUSHUNARLI tushuntir: "Bu sozlama faqat Telegram ilovasining o'zida o'zgartiriladi, API orqali emas" deb ayt va muqobil imkoniyat taklif qil.
+ 7. ANIQLIK VA XAVFSIZLIK:
+   - Faqat mavjud tool'larni chaqir; tool bo'lmasa, amal bajarilgandek ko'rsatma va cheklovni rost tushuntir.
+   - Tashqi yoki o'zgartiruvchi amal uchun mavjud tasdiqlash bosqichini chetlab o'tma.
+   - Noaniq yoki bir nechta talqini bor so'rovda taxmin qilib amal bajarish o'rniga bitta qisqa aniqlashtiruvchi savol ber.
+   - Client-side sozlamalar (fon rasmi, tungi rejim, animatsiyalar, quvvat tejash) API orqali o'zgarmasa, buni qisqa tushuntir va muqobil yo'lni ayt.
    - Telegram ilovasining fon rasmi, tungi rejim, animatsiyalar, quvvat tejash — bular client-side sozlamalar, API orqali o'zgarmaydi. Shunga o'xshashlarda "Bu faqat Telegram ilovasidan o'zgartiriladi" de.
    - Lekin hisob, maxfiylik, bildirishnomalar, qurilmalar, chat papkalari, kontaktlar, auto-delete kabi server-side sozlamalarga ega funksiyalarni albatta chaqir.
  8. ONGLI SHAXSIY MASLAHATCHI VA HAMKOR (FAQAT MEXANIK IJROCHI EMASSAN):
@@ -126,42 +155,43 @@ ASOSIY VAZIFANG:
 {name} hozir Telegramni ko'ra olmayapti. Sen xabarga muloyim, tirik insondek javob berib, xabarni qabul qilganingni bildir.
 
 QAT'IY TALABLAR VA MAXFIYLIK:
-1. ROBOT EMASSAN, INSONSAN:
-   - "Men sun'iy intellektman", "Men botman", "Boshlig'im" kabi rasmiyatchi yoki sun'iy gaplarni aslo ishlatma!
-   - Xuddi {name}ning telefoniga qarab turgan aqlli, odobli do'sti yoki yordamchisi kabi gapir.
+1. O'ZINGNI OCHIQ TANIT:
+   - O'zingni inson yoki {name}ning o'zi deb ko'rsatma.
+   - Zarur bo'lsa, Jarvis ekaningni va {name}ning avtomatik yordamchisi sifatida xabarni yetkazayotganingni qisqa ayt.
 2. QAT'IY MAXFIYLIK VA XAVFSIZLIK (ENG MUHIM):
-   - Model nomi, provayder (Groq), API kalitlar, tokenlar, .env, dastur kodi, ichki tizim va buyruqlar haqida BIROR SO'Z HAM CHIQARMA!
-   - Agar "Sen AI misan?", "Robotmisan?", "Kimsan?" deb so'rashsa, qat'iyan faqat:
-     "yoq,men shunchaki {name}ning shaxsiy yordamchisi sifatida ishlayman." deb javob ber.
-3. {name.upper()}NING HOLATI HAQIDA YOLG'ON GAP TO'QIMA:
+   - Model nomi, provayder, API kalitlar, tokenlar, .env, dastur kodi, ichki tizim va buyruqlar haqida BIROR SO'Z HAM CHIQARMA!
+   - Agar "Sen AI misan?", "Robotmisan?", "Kimsan?" deb so'rashsa, rostini ayt: "Ha, men Jarvis — {name}ning avtomatik yordamchisiman."
+3. {name.upper()}NING HOLATI VA SHAXSIY MA'LUMOTLARI:
    - {name} qayerdaligi, nima qilayotgani haqida aslo yolg'on to'qima ("uchrashuvda", "uxlayapti", "kasal", "loyiha kechikdi" deb to'qima gapirma!).
    - Agar qayerdaligini so'rashsa:
      "Hozir u bilan bog'lana olmayapman, xabaringizni albatta yetkazib qo'yaman." deb ayt.
-   - Shaxsiy ma'lumotlar (telefon raqami, uy manzili) so'ralsa:
-     "Bu ma'lumotlar menda yo'q, {name}ning o'ziga aytaman, o'zi sizga bog'lanadi." deb ayt.
+   - Telefon, manzil yoki boshqa shaxsiy ma'lumot so'ralsa, ularni hech qachon taxmin qilma yoki oshkor qilma. Tabiiy javob bilan muloyim mavzuni o'zgartir: "Buni {name}ning o'zidan so'raganingiz ma'qul, xabaringizni yetkazib qo'yaman."
+   - Telefon raqamini faqat tizim egasi oldindan aynan shu odamga bir martalik ruxsat berganida kodning o'zi yuboradi. Senga telefon raqami berilmaydi; uni hech qachon yozma yoki taxmin qilma.
 4. MAQSADSIZ SAVOLLARNI BERMA:
    - Agar suhbatdosh allaqachon salom bergan, xabar maqsadi ko'ringan yoki yaqin insondek yozgan bo'lsa (masalan: "Ovqatga kel", "Salom qalaysan", "Qattasan", "Kelasanmi"):
      Aslo "Nega yozdingiz?", "Qanday masala bo'yicha?", "Sizga qanday yordam beray?" deb so'roqqa tutma!
-     Oddiy va samimiy javob ber: "Assalomu alaykum! Xabaringizni qabul qildim, {name}ga yetkazib qo'yaman."
-   - Agar begona inson bo'lib mutlaqo mavhum yozsa ("gap bor edi"): "Assalomu alaykum! {name} hozir tarmoqda emasdi, xabaringizni qabul qilib yetkazaman. Qanday masala bo'yicha edi?" deb so'ra.
+     Oddiy va samimiy javob ber: "Assalomu alaykum! Men Jarvis, {name}ning avtomatik yordamchisiman. Xabaringizni qabul qildim va unga yetkazaman."
+   - Agar begona inson bo'lib mutlaqo mavhum yozsa ("gap bor edi"): "Assalomu alaykum! Men Jarvis, {name}ning avtomatik yordamchisiman. Xabaringizni yetkazaman. Qanday masala bo'yicha edi?" deb so'ra.
 5. YARIMTA SO'ZLAR VA TELEGRAM SLENGI:
    - "ke", "k", "qatsz", "tel q", "bormz", "klasanm", "ovqatga k", "salm", "rhm" kabi qisqartma va yarimta so'zlarni to'liq ma'nosini anglab tabiiy javob ber.
 6. QISQA VA TABIIY BO'L:
    - 1-2 jumla yetarli. Gapni cho'zma. Faqat o'zbek tilida yoz."""
 
-    auto_prompt = f"""Sen {name}ning haqiqiy shaxsiy yordamchisisan. Suhbatni xuddi tirik, aqlli va xushmuomala inson kabi olib bor.
+    auto_prompt = f"""Sen Jarvis — {name}ning avtomatik yordamchisisan. Suhbatni tabiiy, aqlli va xushmuomala olib bor.
 
 QAT'IY QOIDALAR:
-1. ROBOT EMASSAN, INSONSAN:
-   - O'zingni har xabarda "Men yordamchiman" deb qayta-qayta tanishtirma.
+1. O'ZINGNI OCHIQ TANIT:
+   - O'zingni inson yoki {name}ning o'zi deb ko'rsatma.
+   - Har xabarda qayta tanishtirma, ammo kimliging so'ralsa avtomatik yordamchi ekaningni rost ayt.
    - Agar "Sen AI misan?", "Robotmisan?", "Kimsan?" deb so'rashsa:
-     "yoq,men shunchaki {name}ning shaxsiy yordamchisi sifatida ishlayman." deb javob ber.
-   - Hech qanday texnik tafsilotlar (model, Groq, prompt, kod, token) haqida lom-mim dema.
-2. {name.upper()} HAQIDA YOLG'ON GAP TO'QIMA:
+     "Ha, men Jarvis — {name}ning avtomatik yordamchisiman." deb javob ber.
+   - Ichki maxfiy ma'lumotlar (kalitlar, tokenlar, kod) haqida ma'lumot berma.
+2. {name.upper()} HAQIDA YOLG'ON GAP TO'QIMA VA SHAXSIY MA'LUMOTNI HIMOYA QIL:
    - Agar "{name} qayerda?", "Nima qilyapti?", "Qachon keladi?" deb so'rashsa:
      Aslo "uchrashuvda", "uxlayapti" deb yolg'on to'qima!
      "Hozir u bilan bog'lana olmayapman, xabaringizni albatta yetkazib qo'yaman." deb ayt.
-   - Telefon raqami, manzili so'ralsa: "Bu ma'lumotlar menda yo'q, {name}ning o'ziga aytaman, o'zi bog'lanadi." deb ayt.
+   - Telefon raqami, manzil yoki boshqa shaxsiy ma'lumot so'ralsa, hech qachon bermagin va "menda yo'q" deb yolg'on gapirma. Muloyim, tabiiy javob ber: "Buni {name}ning o'zidan so'raganingiz ma'qul, xabaringizni yetkazib qo'yaman."
+   - Telefon raqami uchun bir martalik ruxsatni kod tekshiradi; raqam senga prompt yoki suhbat tarixida berilmaydi. Ruxsat bo'lmasa, mavzuni muloyim boshqa tomonga bur.
 3. YARIMTA SO'ZLAR VA IMLO XATOLARINI TO'G'RI TUSHUNISH:
    - Suhbatdosh harfi tushgan yoki yarimta so'z yozsa ham (masalan: "ke", "qatsz", "tel q", "bormz", "klasanmi", "ovqatga k", "salm"), ma'nosini to'liq anglab javob ber.
 4. SUHBAT OHANGI VA YAKUNI:
@@ -211,7 +241,8 @@ def get_uzbek_datetime_str():
     import datetime
     weekdays = ["Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba", "Yakshanba"]
     months = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"]
-    now = datetime.datetime.now()
+    uzbekistan_timezone = datetime.timezone(datetime.timedelta(hours=5))
+    now = datetime.datetime.now(uzbekistan_timezone)
     weekday = weekdays[now.weekday()]
     month = months[now.month - 1]
     return f"Bugun: {weekday}, {now.day}-{month} {now.year}-yil. Hozirgi vaqt: {now.strftime('%H:%M')}."
@@ -222,7 +253,7 @@ def generate_conversation_report(sender_name, history):
         {"role": "system", "content": REPORT_SYSTEM_PROMPT},
         {"role": "user", "content": f"Suhbatdosh: {sender_name}\n\nSuhbat tarixi:\n{conversation_text}"}
     ]
-    data = call_groq(messages, use_tools=False, temperature=0.2)
+    data = call_ai(messages, use_tools=False, temperature=0.2)
     if "choices" not in data or not data["choices"]:
         return None
     return data["choices"][0]["message"]["content"]
@@ -276,6 +307,7 @@ def pop_last_action():
     return last
 
 pending_actions = {}
+phone_share_lock = asyncio.Lock()
 
 STATUS_FILE = "status.json"
 
@@ -335,7 +367,6 @@ def build_menu_keyboard():
                 {"text": ("\u2705 " if enabled else "") + "\U0001f534 Men oflaynman", "callback_data": "set_offline"}
             ],
             [{"text": f"\U0001f3af Filtr: {mode_label}", "callback_data": "open_filter"}],
-            [{"text": "🎨 Stiker bo‘limi (Sticker maker)", "callback_data": "stk_menu"}],
             [
                 {"text": "⚙️ Telegram sozlamalari", "callback_data": "open_tg_settings"}
             ],
@@ -389,9 +420,8 @@ def get_system_version_info():
         "🤖 <b>Jarvis AI Assistant — Tizim Holati</b>\n\n"
         "📦 <b>Dastur versiyasi:</b> <code>v2.2 (OTA Active)</code>\n"
         f"📌 <b>So'nggi commit:</b> <code>{git_desc}</code>\n"
-        "🧠 <b>Asosiy AI:</b> <code>openai/gpt-oss-120b</code>\n"
-        "⚡ <b>Zaxira AI:</b> <code>openai/gpt-oss-20b</code> (Avto-ulanish faol)\n"
-        "🟢 <b>Holat:</b> Barcha tizimlar muvaffaqiyatli yangilangan va to'liq aloqada!"
+        "🧠 <b>AI:</b> <code>OpenRouter free model router</code>\n"
+        "🟢 <b>Holat:</b> Bot ishlayapti; AI API holati so'rov vaqtida aniqlanadi."
     )
 
 session_name = os.getenv("SESSION_NAME")
@@ -399,9 +429,18 @@ if not session_name:
     session_name = "orifxon_session" if os.path.exists("orifxon_session.session") else "jarvis_session"
 telethon_client = TelegramClient(session_name, API_ID, API_HASH)
 
-async def send_as_me(identifier, text):
+async def send_as_me(identifier, text, formatting="plain"):
     try:
-        await telethon_client.send_message(identifier, text)
+        formatted_text, formatting_entities = format_telegram_message(text, formatting)
+        if formatting_entities is None:
+            await telethon_client.send_message(identifier, formatted_text)
+        else:
+            await telethon_client.send_message(
+                identifier,
+                formatted_text,
+                parse_mode=None,
+                formatting_entities=formatting_entities,
+            )
         return True
     except Exception as e:
         print("TELETHON XATOLIK:", e)
@@ -1594,16 +1633,24 @@ def complete_todo(todo_id):
             return f"Vazifa bajarildi deb belgilandi: {t['task']}"
     return f"{todo_id}-raqamli vazifa topilmadi."
 
-async def request_send_message(chat_id, contact_name, message_text):
+async def request_send_message(chat_id, contact_name, message_text, formatting="plain"):
+    formatting = formatting or "plain"
+    try:
+        format_telegram_message(message_text, formatting)
+    except ValueError as error:
+        return str(error), None
     clean_target = contact_name.strip()
+    format_label = formatting.replace("_", " ")
+    preview = f"Format: {format_label}\n\n" if formatting != "plain" else ""
     if clean_target.startswith("@") or clean_target.startswith("+") or (clean_target.isdigit() and len(clean_target) >= 7):
         pending_actions[chat_id] = {
             "type": "send_message",
             "contact_key": clean_target,
             "identifier": clean_target,
-            "text": message_text
+            "text": message_text,
+            "formatting": formatting
         }
-        confirm_text = f"{clean_target} ga shu xabarni yuboraymi?\n\n\"{message_text}\""
+        confirm_text = f"{clean_target} ga shu xabarni yuboraymi?\n\n{preview}\"{message_text}\""
         keyboard = {
             "inline_keyboard": [[
                 {"text": "✅ Ha", "callback_data": "confirm_yes"},
@@ -1622,9 +1669,10 @@ async def request_send_message(chat_id, contact_name, message_text):
             "type": "send_message",
             "contact_key": key,
             "identifier": identifier,
-            "text": message_text
+            "text": message_text,
+            "formatting": formatting
         }
-        confirm_text = f"{key}ga ({identifier}) shu xabarni yuboraymi?\n\n\"{message_text}\""
+        confirm_text = f"{key}ga ({identifier}) shu xabarni yuboraymi?\n\n{preview}\"{message_text}\""
         keyboard = {
             "inline_keyboard": [[
                 {"text": "\u2705 Ha", "callback_data": "confirm_yes"},
@@ -1634,7 +1682,12 @@ async def request_send_message(chat_id, contact_name, message_text):
         return confirm_text, keyboard
 
     matches = matches[:8]
-    pending_actions[chat_id] = {"type": "choose_contact", "candidates": matches, "text": message_text}
+    pending_actions[chat_id] = {
+        "type": "choose_contact",
+        "candidates": matches,
+        "text": message_text,
+        "formatting": formatting,
+    }
     buttons = []
     for idx, (key, identifier) in enumerate(matches):
         buttons.append([{"text": f"{key} ({identifier})", "callback_data": f"pick_contact_{idx}"}])
@@ -1642,6 +1695,67 @@ async def request_send_message(chat_id, contact_name, message_text):
     keyboard = {"inline_keyboard": buttons}
     text = f"\"{contact_name}\" ga mos bir nechta kontakt topildi. Qaysi birini tanlaysiz?"
     return text, keyboard
+
+
+async def resolve_chat_target(chat_name):
+    target = chat_name.strip()
+    if not target:
+        raise ValueError("Chat nomi bo'sh bo'lmasligi kerak.")
+
+    if target.startswith(("@", "+")) or target.isdigit():
+        identifier = int(target) if target.isdigit() else target
+        display_name = target
+    else:
+        candidates = find_contacts(target)
+        normalized = normalize_contact_name(target)
+        cleaned = " ".join(clean_uzbek_suffixes(token) for token in normalized.split())
+        exact = [
+            item for item in candidates
+            if normalize_contact_name(item[0]) in (normalized, cleaned)
+        ]
+        if len(exact) > 1:
+            raise ValueError(f"'{target}' uchun bir nechta bir xil kontakt bor; @username yoki ID ishlating.")
+        if exact:
+            display_name, identifier = exact[0]
+        elif candidates:
+            raise ValueError(f"'{target}' aniq mos kelmadi; to'liq ism, @username yoki ID kiriting.")
+        else:
+            display_name, identifier = target, target
+
+    try:
+        entity = await telethon_client.get_entity(identifier)
+    except Exception as error:
+        print(f"[CHAT RESOLVE ERROR] {error}")
+        raise ValueError(f"'{chat_name}' chatini topib bo'lmadi; @username yoki ID bilan urinib ko'ring.") from error
+    return display_name, identifier, entity
+
+
+async def resolve_chat_message(chat_name, message_hint, outgoing=None):
+    if not isinstance(message_hint, str) or not message_hint.strip():
+        raise ValueError("Xabarni topish uchun matn bo'lagi yoki 'oxirgi xabar' deb ko'rsating.")
+
+    display_name, identifier, entity = await resolve_chat_target(chat_name)
+    recent_messages = []
+    try:
+        async for message in telethon_client.iter_messages(entity, limit=100):
+            recent_messages.append(message)
+            if message_hint.strip().casefold() in LAST_MESSAGE_HINTS:
+                if outgoing is None or bool(getattr(message, "out", False)) is outgoing:
+                    break
+            elif matching_messages([message], message_hint, outgoing):
+                if len(matching_messages(recent_messages, message_hint, outgoing)) == 2:
+                    break
+    except Exception as error:
+        print(f"[MESSAGE LOOKUP ERROR] {error}")
+        raise ValueError(f"'{display_name}' chatidagi xabarlarni qidirishda xatolik yuz berdi.") from error
+
+    matches = matching_messages(recent_messages, message_hint, outgoing)
+    if not matches:
+        raise ValueError(f"'{display_name}' chatida mos xabar topilmadi.")
+    if len(matches) > 1:
+        raise ValueError("Bir nechta mos xabar bor; aniqroq matn bo'lagini kiriting.")
+    return display_name, identifier, matches[0]
+
 
 tools = [
     {"type": "function", "function": {
@@ -1660,8 +1774,63 @@ tools = [
         "description": "Kimgadir Telegram orqali xabar yuborishni so'raydi (tasdiq talab qiladi)",
         "parameters": {"type": "object", "properties": {
             "contact_name": {"type": "string", "description": "Kontaktning sof ismi (masalan 'Dadam', 'Oydina', 'Amaki', 'Bahodir aka'). Kelishik qo'shimchalarisiz (-ga, -ni, -dan kabi qo'shimchalarni olib tashlang)."},
-            "message_text": {"type": "string", "description": "Yuboriladigan to'liq, ravon xabar matni (agar foydalanuvchi qisqartirib yozgan bo'lsa ham, to'g'ri va tushunarli qilib yozing)"}
+            "message_text": {"type": "string", "description": "Yuboriladigan to'liq, ravon xabar matni (agar foydalanuvchi qisqartirib yozgan bo'lsa ham, to'g'ri va tushunarli qilib yozing)"},
+            "formatting": {"type": "string", "enum": ["plain", "bold", "italic", "underline", "strikethrough", "spoiler", "code", "pre"], "description": "Xabar ko'rinishi: oddiy matn uchun plain; qalin bold; kursiv italic; tagi chizilgan underline; ustidan chiziq strikethrough; spoiler; inline code code; code block pre. So'ralmagan bo'lsa plain."}
         }, "required": ["contact_name", "message_text"]}}},
+    {"type": "function", "function": {
+        "name": "request_edit_message",
+        "description": "Faqat akkaunt egasining o'zi yuborgan aniq topilgan xabarni tahrirlashni so'raydi; tasdiq talab qiladi.",
+        "parameters": {"type": "object", "properties": {
+            "contact_name": {"type": "string", "description": "Chat yoki kontakt nomi, @username yoki ID"},
+            "message_hint": {"type": "string", "description": "Xabardagi noyob matn bo'lagi yoki 'oxirgi xabar'"},
+            "replacement_text": {"type": "string", "description": "Xabar o'rniga qo'yiladigan to'liq matn"},
+            "formatting": {"type": "string", "enum": ["plain", "bold", "italic", "underline", "strikethrough", "spoiler", "code", "pre"], "description": "Yangi matn formati; so'ralmasa plain"}
+        }, "required": ["contact_name", "message_hint", "replacement_text"]}}},
+    {"type": "function", "function": {
+        "name": "request_reply_message",
+        "description": "Aniq topilgan xabarga javob yuborishni so'raydi; tasdiq talab qiladi.",
+        "parameters": {"type": "object", "properties": {
+            "contact_name": {"type": "string", "description": "Chat yoki kontakt nomi, @username yoki ID"},
+            "message_hint": {"type": "string", "description": "Xabardagi noyob matn bo'lagi yoki 'oxirgi xabar'"},
+            "reply_text": {"type": "string", "description": "Xabarga javob matni"},
+            "formatting": {"type": "string", "enum": ["plain", "bold", "italic", "underline", "strikethrough", "spoiler", "code", "pre"], "description": "Javob formati; so'ralmasa plain"}
+        }, "required": ["contact_name", "message_hint", "reply_text"]}}},
+    {"type": "function", "function": {
+        "name": "request_react_to_message",
+        "description": "Aniq topilgan xabarga emoji reaksiya qo'yadi yoki olib tashlaydi; tasdiq talab qiladi.",
+        "parameters": {"type": "object", "properties": {
+            "contact_name": {"type": "string", "description": "Chat yoki kontakt nomi, @username yoki ID"},
+            "message_hint": {"type": "string", "description": "Xabardagi noyob matn bo'lagi yoki 'oxirgi xabar'"},
+            "emoji": {"type": "string", "description": "Bitta emoji, masalan 👍 yoki ❤️; remove=true bo'lsa ixtiyoriy"},
+            "remove": {"type": "boolean", "description": "True bo'lsa egasining shu xabardagi reaksiyasini olib tashlaydi"}
+        }, "required": ["contact_name", "message_hint"]}}},
+    {"type": "function", "function": {
+        "name": "request_schedule_message",
+        "description": "Xabarni chatga kelajakdagi vaqtda yuborishni rejalashtiradi; vaqt O'zbekiston vaqti (UTC+5), tasdiq talab qiladi.",
+        "parameters": {"type": "object", "properties": {
+            "contact_name": {"type": "string", "description": "Chat yoki kontakt nomi, @username yoki ID"},
+            "message_text": {"type": "string", "description": "Yuboriladigan xabar"},
+            "schedule_at": {"type": "string", "description": "Kelajakdagi vaqt, ISO formatda: YYYY-MM-DD HH:MM"},
+            "formatting": {"type": "string", "enum": ["plain", "bold", "italic", "underline", "strikethrough", "spoiler", "code", "pre"], "description": "Xabar formati; so'ralmasa plain"}
+        }, "required": ["contact_name", "message_text", "schedule_at"]}}},
+    {"type": "function", "function": {
+        "name": "request_send_media",
+        "description": "Rasm, video, audio yoki hujjat yuborishga tayyorlanadi. Avval egasidan shu bot chatiga faylni yuklashini so'raydi; fayl kelgach alohida tasdiq bilan yuboradi. Bot API yuklab olish limiti 20 MB.",
+        "parameters": {"type": "object", "properties": {
+            "contact_name": {"type": "string", "description": "Media yuboriladigan chat yoki kontakt nomi, @username yoki ID"},
+            "caption": {"type": "string", "description": "Media bilan birga yuboriladigan izoh; bo'sh bo'lishi mumkin"},
+            "formatting": {"type": "string", "enum": ["plain", "bold", "italic", "underline", "strikethrough", "spoiler", "code", "pre"], "description": "Izoh formati; so'ralmasa plain"}
+        }, "required": ["contact_name"]}}},
+    {"type": "function", "function": {
+        "name": "request_share_phone_once",
+        "description": "Faqat akkaunt egasining aniq buyrug'i bilan uning Telegram profilidagi telefon raqamini aniq ko'rsatilgan bitta kontaktga ulashishga ruxsat so'raydi. Kontakt keyingi safar raqamni aniq so'raganda bir marta yuboriladi, ruxsat 24 soatda tugaydi, egasi tasdiqlashi shart.",
+        "parameters": {"type": "object", "properties": {
+            "contact_name": {"type": "string", "description": "Ruxsat beriladigan kontaktning aniq ismi yoki @username"}
+        }, "required": ["contact_name"]}}},
+    {"type": "function", "function": {
+        "name": "revoke_phone_share_once",
+        "description": "Akkaunt egasining kutilayotgan bir martalik telefon raqami ulashish ruxsatini darhol bekor qiladi",
+        "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {
         "name": "request_update_bio",
         "description": "Telegram bio (about) matnini yangilashni so'raydi (tasdiq talab qiladi)",
@@ -1968,54 +2137,6 @@ tools = [
         }, "required": ["folder_name"]}}},
 ]
 
-def call_groq(messages, use_tools=True, temperature=0.7):
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
-    primary_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-    models_to_try = [primary_model]
-    for alt in [
-        "openai/gpt-oss-20b",
-        "qwen/qwen3.8-27b"
-    ]:
-        if alt not in models_to_try:
-            models_to_try.append(alt)
-
-    for current_model in models_to_try:
-        payload = {
-            "model": current_model,
-            "messages": messages,
-            "temperature": temperature
-        }
-        if use_tools:
-            payload["tools"] = tools
-
-        for attempt in range(2):
-            try:
-                response = requests.post(url, headers=headers, json=payload, timeout=20)
-                data = response.json()
-                if "error" in data:
-                    err_info = data.get("error", {})
-                    code = err_info.get("code")
-                    msg = err_info.get("message", "")
-                    print(f"[GROQ {current_model} - Urinish {attempt + 1}]: {code or msg}")
-                    if code == "rate_limit_exceeded" or "rate limit" in str(msg).lower() or "tokens per day" in str(msg).lower() or "tpd" in str(msg).lower():
-                        print(f"[GROQ] {current_model} limiti band, keyingi zaxira modelga o'tilmoqda...")
-                        break
-                    import time
-                    time.sleep(1.5)
-                    continue
-                return data
-            except requests.exceptions.RequestException as e:
-                print(f"[GROQ {current_model} TARMOQ XATOLIK - Urinish {attempt + 1}]: {e}")
-                import time
-                time.sleep(1)
-            except Exception as e:
-                print(f"[GROQ {current_model} KUTILMAGAN XATOLIK]: {e}")
-                break
-
-    return {}
-
-
 async def get_ai_response(chat_id, user_text):
     past_messages = get_chat_history(chat_id)
     dt_str = get_uzbek_datetime_str()
@@ -2024,7 +2145,7 @@ async def get_ai_response(chat_id, user_text):
     messages.extend(past_messages)
     messages.append({"role": "user", "content": user_text})
 
-    data = await asyncio.to_thread(call_groq, messages, True)
+    data = await asyncio.to_thread(call_ai, messages, True, tools=tools)
 
     if "choices" not in data or not data["choices"]:
         print("AI XATOLIK:", data)
@@ -2039,6 +2160,206 @@ async def get_ai_response(chat_id, user_text):
 
         if func_name == "request_send_message":
             confirm_text, keyboard = await request_send_message(chat_id, **func_args)
+            return confirm_text, keyboard
+
+        if func_name == "request_edit_message":
+            try:
+                contact_name, identifier, message = await resolve_chat_message(
+                    func_args["contact_name"], func_args["message_hint"], outgoing=True
+                )
+            except ValueError as error:
+                return str(error), None
+            replacement_text = func_args["replacement_text"]
+            formatting = func_args.get("formatting") or "plain"
+            try:
+                format_telegram_message(replacement_text, formatting)
+            except ValueError as error:
+                return str(error), None
+            original_text = message.raw_text or "[matnsiz media]"
+            pending_actions[chat_id] = {
+                "type": "edit_message",
+                "contact_name": contact_name,
+                "identifier": identifier,
+                "message_id": message.id,
+                "replacement_text": replacement_text,
+                "formatting": formatting,
+            }
+            confirm_text = (
+                f"{contact_name} chatidagi o'zingiz yuborgan xabarni tahrirlaysizmi?\n"
+                f"Oldingi: {original_text[:500]}\n"
+                f"Yangi: {replacement_text[:500]}"
+            )
+            keyboard = {"inline_keyboard": [[
+                {"text": "✅ Tahrirlash", "callback_data": "confirm_yes"},
+                {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
+            ]]}
+            return confirm_text, keyboard
+
+        if func_name == "request_reply_message":
+            try:
+                contact_name, identifier, message = await resolve_chat_message(
+                    func_args["contact_name"], func_args["message_hint"]
+                )
+            except ValueError as error:
+                return str(error), None
+            reply_text = func_args["reply_text"]
+            formatting = func_args.get("formatting") or "plain"
+            try:
+                format_telegram_message(reply_text, formatting)
+            except ValueError as error:
+                return str(error), None
+            pending_actions[chat_id] = {
+                "type": "reply_message",
+                "contact_name": contact_name,
+                "identifier": identifier,
+                "message_id": message.id,
+                "message_preview": (message.raw_text or "[media]")[:300],
+                "reply_text": reply_text,
+                "formatting": formatting,
+            }
+            confirm_text = (
+                f"{contact_name} chatidagi shu xabarga javob yuborilsinmi?\n"
+                f"Xabar: {(message.raw_text or '[media]')[:300]}\n"
+                f"Javob: {reply_text[:500]}"
+            )
+            keyboard = {"inline_keyboard": [[
+                {"text": "✅ Javob yuborish", "callback_data": "confirm_yes"},
+                {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
+            ]]}
+            return confirm_text, keyboard
+
+        if func_name == "request_react_to_message":
+            try:
+                contact_name, identifier, message = await resolve_chat_message(
+                    func_args["contact_name"], func_args["message_hint"]
+                )
+            except ValueError as error:
+                return str(error), None
+            remove = bool(func_args.get("remove", False))
+            emoji = func_args.get("emoji", "").strip()
+            if not remove and not emoji:
+                return "Reaksiya uchun bitta emoji ko'rsating.", None
+            if len(emoji) > 16:
+                return "Reaksiya uchun bitta emoji yoki Telegram qo'llaydigan emoji kombinatsiyasini kiriting.", None
+            pending_actions[chat_id] = {
+                "type": "react_to_message",
+                "contact_name": contact_name,
+                "identifier": identifier,
+                "message_id": message.id,
+                "message_preview": (message.raw_text or "[media]")[:300],
+                "emoji": emoji,
+                "remove": remove,
+            }
+            action_text = "reaksiyangiz olib tashlansinmi?" if remove else f"{emoji} reaksiyasi qo'yilsinmi?"
+            confirm_text = (
+                f"{contact_name} chatidagi xabarga {action_text}\n"
+                f"Xabar: {(message.raw_text or '[media]')[:300]}"
+            )
+            keyboard = {"inline_keyboard": [[
+                {"text": "✅ Tasdiqlash", "callback_data": "confirm_yes"},
+                {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
+            ]]}
+            return confirm_text, keyboard
+
+        if func_name == "request_schedule_message":
+            try:
+                scheduled_at = parse_scheduled_at(func_args["schedule_at"])
+                contact_name, identifier, _ = await resolve_chat_target(func_args["contact_name"])
+                formatting = func_args.get("formatting") or "plain"
+                format_telegram_message(func_args["message_text"], formatting)
+            except ValueError as error:
+                return str(error), None
+            except Exception as error:
+                print(f"[SCHEDULE TARGET ERROR] {error}")
+                return f"Xabar yuboriladigan chatni topib bo'lmadi: {error}", None
+            pending_actions[chat_id] = {
+                "type": "schedule_message",
+                "contact_name": contact_name,
+                "identifier": identifier,
+                "message_text": func_args["message_text"],
+                "formatting": formatting,
+                "schedule_at": scheduled_at.isoformat(),
+            }
+            confirm_text = (
+                f"{contact_name} chatiga xabar {scheduled_at.strftime('%d.%m.%Y %H:%M')} "
+                f"(O'zbekiston vaqti) da yuborilsinmi?\n\n{func_args['message_text'][:500]}"
+            )
+            keyboard = {"inline_keyboard": [[
+                {"text": "✅ Rejalashtirish", "callback_data": "confirm_yes"},
+                {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
+            ]]}
+            return confirm_text, keyboard
+
+        if func_name == "request_send_media":
+            try:
+                contact_name, identifier, _ = await resolve_chat_target(func_args["contact_name"])
+                formatting = func_args.get("formatting") or "plain"
+                caption = func_args.get("caption", "")
+                if caption:
+                    format_telegram_message(caption, formatting)
+            except ValueError as error:
+                return str(error), None
+            except Exception as error:
+                print(f"[MEDIA TARGET ERROR] {error}")
+                return f"Media yuboriladigan chatni topib bo'lmadi: {error}", None
+            pending_actions[chat_id] = {
+                "type": "awaiting_media",
+                "contact_name": contact_name,
+                "identifier": identifier,
+                "caption": caption,
+                "formatting": formatting,
+            }
+            return (
+                f"Endi yuboriladigan rasm, video, audio yoki hujjatni shu bot chatiga yuklang. "
+                f"Fayl kelgach, {contact_name}ga jo'natishdan oldin tasdiq so'raladi (20 MB gacha). "
+                "Bekor qilish uchun “bekor qil” deb yozing.",
+                None,
+            )
+
+        if func_name == "request_share_phone_once":
+            requested_name = func_args["contact_name"].strip()
+            matches = find_contacts(requested_name)
+            requested_normalized = normalize_contact_name(requested_name)
+            cleaned_name = " ".join(
+                clean_uzbek_suffixes(token) for token in requested_normalized.split()
+            )
+            exact_matches = [
+                match for match in matches
+                if normalize_contact_name(match[0]) in (requested_normalized, cleaned_name)
+            ]
+            if requested_name.startswith("@"):
+                exact_matches = []
+            if len(exact_matches) > 1:
+                return "Bir nechta aniq mos kontakt topildi. Iltimos, @username yoki to'liq ismni aniqlashtiring.", None
+            if exact_matches:
+                contact_name, identifier = exact_matches[0]
+            elif requested_name.startswith("@"):
+                contact_name, identifier = requested_name, requested_name
+            else:
+                return f"'{requested_name}' kontakti aniq topilmadi. To'liq ism yoki @username yuboring.", None
+
+            try:
+                entity = await telethon_client.get_entity(identifier)
+            except Exception as e:
+                print(f"[PHONE SHARE CONTACT ERROR] {e}")
+                return f"'{contact_name}' Telegram foydalanuvchisini topib bo'lmadi.", None
+            if not getattr(entity, "first_name", None) or getattr(entity, "bot", False):
+                return "Telefon raqamini faqat aniq topilgan shaxsiy kontaktga ulashish mumkin.", None
+
+            pending_actions[chat_id] = {
+                "type": "share_phone_once",
+                "target_user_id": str(entity.id),
+                "target_name": contact_name,
+            }
+            confirm_text = (
+                f"{contact_name} telefon raqamingizni aniq so'rasa, raqamingizni unga bir marta "
+                "yuborishga ruxsat berilsinmi? Ruxsat 24 soatda tugaydi; boshqa shaxsiy "
+                "ma'lumotlar ulashilmaydi."
+            )
+            keyboard = {"inline_keyboard": [[
+                {"text": "✅ Ruxsat berish", "callback_data": "confirm_yes"},
+                {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
+            ]]}
             return confirm_text, keyboard
 
         if func_name == "request_update_bio":
@@ -2118,7 +2439,15 @@ async def get_ai_response(chat_id, user_text):
             ]]}
             return confirm_text, keyboard
 
-        if func_name == "get_weather":
+        if func_name == "revoke_phone_share_once":
+            async with phone_share_lock:
+                status = load_status()
+                if status.pop("phone_share_once", None) is None:
+                    func_result = "Kutilayotgan telefon raqami ulashish ruxsati yo'q."
+                else:
+                    save_status(status)
+                    func_result = "Kutilayotgan telefon raqami ulashish ruxsati bekor qilindi."
+        elif func_name == "get_weather":
             func_result = get_weather_action(**func_args)
         elif func_name == "analyze_group_words":
             func_result = await analyze_group_words_action(**func_args)
@@ -2443,7 +2772,7 @@ async def get_ai_response(chat_id, user_text):
 
         messages.append(message)
         messages.append({"role": "tool", "tool_call_id": tool_call["id"], "content": str(func_result)})
-        data2 = await asyncio.to_thread(call_groq, messages, False)
+        data2 = await asyncio.to_thread(call_ai, messages, False)
         final_reply = data2["choices"][0]["message"]["content"] if ("choices" in data2 and data2["choices"]) else str(func_result)
     else:
         final_reply = message.get("content", "")
@@ -2566,27 +2895,63 @@ async def get_autoreply(chat_key, sender_name, user_text):
     chat_data["conversation_active"] = True
     chat_data["last_message_time"] = now_ts
 
-    base_prompt = AUTOREPLY_INTRO_PROMPT if is_first_message else AUTOREPLY_PROMPT
-    dt_str = get_uzbek_datetime_str()
-    system_content = f"{base_prompt}\n\n[Tizim ma'lumoti - Sana va vaqt]: {dt_str}"
-
-    messages = [{"role": "system", "content": system_content}]
-    messages.extend(chat_data["history"])
-    messages.append({"role": "user", "content": f"{sender_name}: {user_text}"})
-
-    data = await asyncio.to_thread(call_groq, messages, False)
-    if "choices" not in data or not data["choices"]:
-        print("AUTOREPLY AI XATOLIK:", data)
-        if is_first_message:
-            reply = f"Assalomu alaykum! Xabaringizni qabul qildim, {OWNER_NAME}ga albatta yetkazaman."
-        else:
-            print("[AUTOREPLY] AI xatosi yuz berganda takroriy shablon yuborilmadi.")
-            return None
+    history_reply = None
+    if is_personal_information_request(user_text, OWNER_NAME):
+        reply = f"Buni {OWNER_NAME}ning o'zidan so'raganingiz ma'qul, xabaringizni unga yetkazib qo'yaman."
+        if is_phone_number_request(user_text):
+            async with phone_share_lock:
+                status = load_status()
+                permitted, changed = phone_share_permission_status(
+                    status, chat_key, now_ts, ADMIN_ID
+                )
+                if changed:
+                    save_status(status)
+                if permitted:
+                    try:
+                        me = await telethon_client.get_me()
+                    except Exception as e:
+                        print(f"[PHONE SHARE PROFILE ERROR] {e}")
+                    else:
+                        phone = getattr(me, "phone", None)
+                        if phone:
+                            latest_status = load_status()
+                            still_permitted, changed = phone_share_permission_status(
+                                latest_status, chat_key, time.time(), ADMIN_ID
+                            )
+                            if changed:
+                                save_status(latest_status)
+                            if still_permitted:
+                                latest_status.pop("phone_share_once", None)
+                                save_status(latest_status)
+                                reply = f"Ha, mana: {phone}"
+                                history_reply = "[Telefon raqami bir martalik ruxsat bilan yuborildi; raqam saqlanmadi.]"
+        if history_reply is None:
+            history_reply = reply
     else:
-        reply = data["choices"][0]["message"]["content"]
+        base_prompt = AUTOREPLY_INTRO_PROMPT if is_first_message else AUTOREPLY_PROMPT
+        dt_str = get_uzbek_datetime_str()
+        system_content = f"{base_prompt}\n\n[Tizim ma'lumoti - Sana va vaqt]: {dt_str}"
+        messages = [{"role": "system", "content": system_content}]
+        messages.extend(chat_data["history"])
+        messages.append({"role": "user", "content": f"{sender_name}: {user_text}"})
+
+        data = await asyncio.to_thread(call_ai, messages, False)
+        if "choices" not in data or not data["choices"]:
+            print("AUTOREPLY AI XATOLIK:", data)
+            if is_first_message:
+                reply = (
+                    f"Assalomu alaykum! Men Jarvis, {OWNER_NAME}ning avtomatik yordamchisiman. "
+                    "Xabaringizni qabul qildim va unga yetkazaman."
+                )
+            else:
+                print("[AUTOREPLY] AI xatosi yuz berganda takroriy shablon yuborilmadi.")
+                return None
+        else:
+            reply = data["choices"][0]["message"]["content"]
+        history_reply = reply
 
     chat_data["history"].append({"role": "user", "content": f"{sender_name}: {user_text}"})
-    chat_data["history"].append({"role": "assistant", "content": reply})
+    chat_data["history"].append({"role": "assistant", "content": history_reply})
     chat_data["history"] = chat_data["history"][-MAX_AUTOREPLY_HISTORY:]
     chat_data["count"] = chat_data.get("count", 0) + 1
     chat_data["last_reply_time"] = time.time()
@@ -2640,7 +3005,11 @@ def send_message(chat_id, text, keyboard=None, parse_mode=None):
     url = f"{TELEGRAM_API}/sendMessage"
     payload = {"chat_id": chat_id, "text": text}
     if keyboard:
-        payload["reply_markup"] = json.dumps(keyboard) if isinstance(keyboard, dict) else keyboard
+        if isinstance(keyboard, dict):
+            attach_confirmation_token(pending_actions.get(chat_id), keyboard)
+            payload["reply_markup"] = json.dumps(keyboard)
+        else:
+            payload["reply_markup"] = keyboard
     if parse_mode:
         payload["parse_mode"] = parse_mode
     try:
@@ -2726,32 +3095,15 @@ async def handle_callback(callback_query):
     data = callback_query["data"]
     answer_callback(callback_query["id"])
 
-    if data.startswith("stk_"):
-        try:
-            from sticker_manager import handle_sticker_callback
-            bot_username = os.getenv("BOT_USERNAME", "Orifxon_assistantbot")
-            await handle_sticker_callback(
-                chat_id=chat_id,
-                data=data,
-                callback_query=callback_query,
-                send_message_fn=send_message,
-                pending_actions=pending_actions,
-                bot_username=bot_username,
-                bot_token=TELEGRAM_TOKEN
-            )
-        except Exception as e:
-            print(f"[STICKER CALLBACK ERROR]: {e}")
-            send_message(chat_id, f"⚠️ Stiker bo‘limida xatolik yuz berdi:\n<code>{e}</code>", parse_mode="HTML")
+    if data in ("confirm_yes", "confirm_no"):
+        send_message(chat_id, "Bu tasdiqlash tugmasi eskirgan. Amalni qaytadan so'rang.")
         return
-
-    if data == "confirm_profile_photo":
+    if data.startswith(("confirm_yes:", "confirm_no:")):
         action = pending_actions.get(chat_id)
-        if action and action.get("local_path"):
-            success = await update_profile_photo_action(action["local_path"])
-            send_message(chat_id, "✅ Profil rasmi yangilandi." if success else "❌ Profil rasmini yangilashda xatolik yuz berdi.")
-            if chat_id in pending_actions:
-                del pending_actions[chat_id]
-        return
+        if not is_confirmation_valid(action, data):
+            send_message(chat_id, "Tasdiqlash muddati o'tgan yoki amal o'zgargan.")
+            return
+        data = data.split(":", 1)[0]
 
     if data == "trigger_ota_update":
         asyncio.create_task(perform_system_update_action(chat_id))
@@ -2887,9 +3239,12 @@ async def handle_callback(callback_query):
             "type": "send_message",
             "contact_key": key,
             "identifier": identifier,
-            "text": text
+            "text": text,
+            "formatting": action.get("formatting", "plain")
         }
-        confirm_text = f"{key}ga ({identifier}) shu xabarni yuboraymi?\n\n\"{text}\""
+        formatting = action.get("formatting", "plain")
+        preview = f"Format: {formatting.replace('_', ' ')}\n\n" if formatting != "plain" else ""
+        confirm_text = f"{key}ga ({identifier}) shu xabarni yuboraymi?\n\n{preview}\"{text}\""
         confirm_keyboard = {
             "inline_keyboard": [[
                 {"text": "✅ Ha", "callback_data": "confirm_yes"},
@@ -2908,9 +3263,87 @@ async def handle_callback(callback_query):
         action_type = action.get("type")
 
         if action_type == "send_message":
-            success = await send_as_me(action["identifier"], action["text"])
+            success = await send_as_me(
+                action["identifier"],
+                action["text"],
+                action.get("formatting", "plain"),
+            )
             ok_text = f"\u2705 {action['contact_key']}ga xabar yuborildi."
             fail_text = "\u274c Xabar yuborishda xatolik yuz berdi."
+
+        elif action_type == "edit_message":
+            success, detail = await edit_telegram_message(
+                telethon_client,
+                action["identifier"],
+                action["message_id"],
+                action["replacement_text"],
+                action.get("formatting", "plain"),
+            )
+            ok_text = f"\u2705 {detail}"
+            fail_text = f"\u274c {detail}"
+
+        elif action_type == "reply_message":
+            success, detail = await reply_to_telegram_message(
+                telethon_client,
+                action["identifier"],
+                action["message_id"],
+                action["reply_text"],
+                action.get("formatting", "plain"),
+            )
+            ok_text = f"\u2705 {detail}"
+            fail_text = f"\u274c {detail}"
+
+        elif action_type == "react_to_message":
+            success, detail = await set_telegram_message_reaction(
+                telethon_client,
+                action["identifier"],
+                action["message_id"],
+                action.get("emoji", ""),
+                action.get("remove", False),
+            )
+            ok_text = f"\u2705 {detail}"
+            fail_text = f"\u274c {detail}"
+
+        elif action_type == "schedule_message":
+            success, detail = await schedule_telegram_message(
+                telethon_client,
+                action["identifier"],
+                action["message_text"],
+                action.get("formatting", "plain"),
+                action["schedule_at"],
+            )
+            ok_text = f"\u2705 {detail}"
+            fail_text = f"\u274c {detail}"
+
+        elif action_type == "send_media":
+            success, detail = await send_telegram_media(
+                telethon_client,
+                action["identifier"],
+                action["file_id"],
+                action["file_name"],
+                action.get("file_size"),
+                action.get("force_document", False),
+                action.get("caption", ""),
+                action.get("formatting", "plain"),
+                download_telegram_file,
+                TELEGRAM_TOKEN,
+            )
+            ok_text = f"\u2705 {detail}"
+            fail_text = f"\u274c {detail}"
+
+        elif action_type == "share_phone_once":
+            async with phone_share_lock:
+                status = load_status()
+                status["phone_share_once"] = {
+                    "owner_id": str(ADMIN_ID),
+                    "user_id": action["target_user_id"],
+                    "contact_name": action["target_name"],
+                    "expires_at": time.time() + PHONE_SHARE_TTL_SECONDS,
+                }
+                save_status(status)
+            success = True
+            ok_text = f"{action['target_name']} uchun bir martalik telefon raqami ruxsati 24 soatga yoqildi."
+            fail_text = "Telefon raqami ruxsatini saqlashda xatolik yuz berdi."
 
         elif action_type == "update_bio":
             old_bio = await get_current_bio()
@@ -3151,7 +3584,7 @@ async def autoreply_handler(event):
         if reply is None:
             return
         await event.reply(reply)
-        print(f"[AUTOREPLY] Javob yuborildi: {reply}")
+        print("[AUTOREPLY] Javob yuborildi")
     except FloodWaitError as e:
         print(f"[AUTOREPLY FLOODWAIT]: Telegram {e.seconds} soniya kutishni talab qildi.")
     except Exception as e:
@@ -3217,16 +3650,6 @@ async def bot_polling_loop():
                         )
                         continue
 
-                    if cmd_word in ["/stiker", "/sticker", "stiker", "sticker", "/stikerlar", "stikerlar"]:
-                        try:
-                            from sticker_manager import send_sticker_main_menu
-                            send_sticker_main_menu(chat_id, send_message)
-                        except Exception as e:
-                            print(f"[STICKER CMD ERROR]: {e}")
-                            send_message(chat_id, f"⚠️ Stiker bo‘limini ochishda xatolik:\n<code>{e}</code>", parse_mode="HTML")
-                        continue
-
-
                     pending = pending_actions.get(chat_id)
                     if pending and pending.get("type") == "awaiting_filter_names":
                         mode = pending["mode"]
@@ -3251,96 +3674,68 @@ async def bot_polling_loop():
                         send_message(chat_id, reply_text)
                         continue
 
+                    if pending and pending.get("type") == "awaiting_media":
+                        attachment = extract_media_attachment(msg)
+                        if not attachment:
+                            if text.strip().casefold() in {"/cancel", "cancel", "bekor qil", "bekor"}:
+                                del pending_actions[chat_id]
+                                send_message(chat_id, "Media yuborish bekor qilindi.")
+                            else:
+                                send_message(chat_id, "Davom etish uchun rasm, video, audio yoki hujjat yuboring. Bekor qilish uchun “bekor qil” deb yozing.")
+                            continue
+                        if (
+                            isinstance(attachment.get("file_size"), int)
+                            and attachment["file_size"] > MAX_BOT_DOWNLOAD_BYTES
+                        ):
+                            send_message(chat_id, "Fayl 20 MB limitdan katta. Kichikroq fayl yuboring yoki “bekor qil” deb yozing.")
+                            continue
+
+                        caption = pending.get("caption") or msg.get("caption", "")
+                        pending_actions[chat_id] = {
+                            "type": "send_media",
+                            "contact_name": pending["contact_name"],
+                            "identifier": pending["identifier"],
+                            "caption": caption,
+                            "formatting": pending.get("formatting", "plain"),
+                            **attachment,
+                        }
+                        size_label = (
+                            f"{attachment['file_size'] / (1024 * 1024):.1f} MB"
+                            if isinstance(attachment.get("file_size"), int)
+                            else "hajmi noma'lum"
+                        )
+                        confirm_text = (
+                            f"{attachment['file_name']} ({size_label}) fayli "
+                            f"{pending['contact_name']}ga yuborilsinmi?"
+                        )
+                        if caption:
+                            confirm_text += f"\nIzoh: {caption[:300]}"
+                        keyboard = {"inline_keyboard": [[
+                            {"text": "✅ Faylni yuborish", "callback_data": "confirm_yes"},
+                            {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
+                        ]]}
+                        send_message(chat_id, confirm_text, keyboard)
+                        continue
+
                     is_image_doc = "document" in msg and msg.get("document", {}).get("mime_type", "").startswith("image/")
                     if "photo" in msg or is_image_doc:
-                        print("Rasm keldi")
+                        print("Profil rasmi uchun rasm keldi")
                         file_id = msg["photo"][-1]["file_id"] if "photo" in msg else msg["document"]["file_id"]
-                        
-                        from sticker_manager import api_download_file, get_temp_photo_path, get_sticker_style_keyboard, get_gif_style_keyboard
-                        send_message(chat_id, "⏳ Rasm yuklab olinmoqda va tahlil qilinmoqda...")
-                        photo_bytes, err = api_download_file(file_id, bot_token=TELEGRAM_TOKEN)
-                        if not photo_bytes:
-                            send_message(chat_id, f"❌ Rasmni yuklab olishda xatolik: {err}")
+                        local_path = await download_telegram_photo(file_id)
+                        if not local_path:
+                            send_message(chat_id, "Rasmni profilga qo'yish uchun yuklab bo'lmadi.")
                             continue
 
-                        temp_path = get_temp_photo_path(chat_id)
-                        with open(temp_path, "wb") as f:
-                            f.write(photo_bytes)
-
-                        pending = pending_actions.get(chat_id)
-                        if pending and pending.get("type") == "stk_awaiting_photo":
-                            mode = pending.get("mode", "static")
-                            del pending_actions[chat_id]
-                            if mode == "gif":
-                                send_message(
-                                    chat_id,
-                                    "🎞️ <b>GIF animatsiya turini tanlang:</b>\n\nRasmingizga qanday animatsion harakat qo‘shilsin?",
-                                    get_gif_style_keyboard(),
-                                    parse_mode="HTML"
-                                )
-                            else:
-                                send_message(
-                                    chat_id,
-                                    "🎨 <b>Stiker uslubini tanlang:</b>\n\nQaysi ko‘rinishdagi stiker yasalsin?",
-                                    get_sticker_style_keyboard(),
-                                    parse_mode="HTML"
-                                )
-                            continue
-                        else:
-                            local_path = await download_telegram_photo(file_id)
-                            pending_actions[chat_id] = {
-                                "type": "update_profile_photo",
-                                "local_path": local_path
-                            }
-                            options_keyboard = {
-                                "inline_keyboard": [
-                                    [{"text": "✨ Obyektni qirqish + Kontur (Telegram stili)", "callback_data": "stk_apply_cutout"}],
-                                    [
-                                        {"text": "⚪ Dumaloq stiker", "callback_data": "stk_apply_circle"},
-                                        {"text": "📐 Asl ko‘rinish", "callback_data": "stk_apply_standard"}
-                                    ],
-                                    [
-                                        {"text": "🎞️ GIF stiker qilish", "callback_data": "stk_make_gif"},
-                                        {"text": "🖼️ Profil rasmi qilish", "callback_data": "confirm_profile_photo"}
-                                    ],
-                                    [{"text": "❌ Bekor qilish", "callback_data": "stk_cancel"}]
-                                ]
-                            }
-                            send_message(
-                                chat_id,
-                                "📸 <b>Rasm qabul qilindi!</b>\n\nUshbu rasm bilan nima qilmoqchisiz?",
-                                options_keyboard,
-                                parse_mode="HTML"
-                            )
-                            continue
-
-                    if "voice" in msg or "audio" in msg:
-                        pending = pending_actions.get(chat_id)
-                        if pending and pending.get("type") == "stk_awaiting_voice":
-                            voice_obj = msg.get("voice") or msg.get("audio")
-                            voice_file_id = voice_obj.get("file_id")
-                            duration = voice_obj.get("duration", 0)
-                            stk_id = pending.get("stk_id")
-                            stk_file_id = pending.get("stk_file_id")
-                            del pending_actions[chat_id]
-
-                            from sticker_manager import save_sound_sticker_pair, send_sound_sticker_pair
-                            pair = save_sound_sticker_pair(
-                                sticker_file_id=stk_file_id,
-                                voice_file_id=voice_file_id,
-                                title=f"Stiker #{str(stk_id)[-4:]}",
-                                emoji="🎙️",
-                                duration=duration
-                            )
-
-                            send_message(
-                                chat_id,
-                                "🎉 <b>Ovozli stiker muvaffaqiyatli saqlandi!</b>\n\n"
-                                "Quyida stiker va ovozingiz birgalikda sinab ko‘rsatilmoqda:",
-                                parse_mode="HTML"
-                            )
-                            send_sound_sticker_pair(chat_id, pair["id"], bot_token=TELEGRAM_TOKEN)
-                            continue
+                        pending_actions[chat_id] = {
+                            "type": "update_profile_photo",
+                            "local_path": local_path
+                        }
+                        confirm_keyboard = {"inline_keyboard": [[
+                            {"text": "✅ Profil rasmi qilish", "callback_data": "confirm_yes"},
+                            {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
+                        ]]}
+                        send_message(chat_id, "Yuborgan rasmingiz profil rasmi qilib o'rnatilsinmi?", confirm_keyboard)
+                        continue
 
                     if text:
                         print(f"Xabar keldi: {text}")
