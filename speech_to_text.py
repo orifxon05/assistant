@@ -7,8 +7,13 @@ from pathlib import Path
 
 WHISPER_ROOT = Path.home() / ".local" / "share" / "jarvis" / "whisper.cpp"
 WHISPER_CLI = Path(os.getenv("WHISPER_CLI_PATH", WHISPER_ROOT / "build" / "bin" / "whisper-cli"))
-WHISPER_MODEL = Path(os.getenv("WHISPER_MODEL_PATH", WHISPER_ROOT / "models" / "ggml-base.bin"))
+WHISPER_MODEL = Path(os.getenv("WHISPER_MODEL_PATH", WHISPER_ROOT / "models" / "ggml-small.bin"))
 WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE", "uz")
+WHISPER_PROMPT = (
+    "Telegramdagi Jarvis yordamchisiga aytilayotgan o'zbekcha buyruq. "
+    "So'zlarni o'zbek tilida aynan yoz, tarjima qilma. "
+    "Atamalar: Jarvis, Telegram, profil, rasm, xabar, kontakt, kanal, guruh, bio, username."
+)
 TRANSCRIPTION_TIMEOUT_SECONDS = 300
 
 
@@ -76,6 +81,10 @@ def transcribe_voice_bytes(audio_bytes):
                         str(audio_path),
                         "-l",
                         WHISPER_LANGUAGE,
+                        "--prompt",
+                        WHISPER_PROMPT,
+                        "-bs",
+                        "5",
                         "-otxt",
                         "-of",
                         str(output_path),

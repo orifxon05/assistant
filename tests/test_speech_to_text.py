@@ -41,6 +41,12 @@ class SpeechToTextTests(unittest.TestCase):
         self.assertEqual(commands[0][commands[0].index("-ar") + 1], "16000")
         self.assertEqual(commands[1][commands[1].index("-l") + 1], "uz")
         self.assertEqual(commands[1][commands[1].index("-m") + 1], str(model))
+        self.assertEqual(commands[1][commands[1].index("--prompt") + 1], speech_to_text.WHISPER_PROMPT)
+        self.assertEqual(commands[1][commands[1].index("-bs") + 1], "5")
+
+    def test_defaults_to_multilingual_small_model(self):
+        self.assertEqual(speech_to_text.WHISPER_MODEL.name, "ggml-small.bin")
+        self.assertEqual(speech_to_text.WHISPER_LANGUAGE, "uz")
 
     def test_reports_missing_local_whisper(self):
         with (

@@ -26,10 +26,10 @@ echo "Whisper transkripsiya dasturi yig'ilmoqda..."
 cmake -S "$WHISPER_DIR" -B "$WHISPER_DIR/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
 cmake --build "$WHISPER_DIR/build" --target whisper-cli --config Release -j 2
 
-if [ ! -f "$WHISPER_DIR/models/ggml-base.bin" ]; then
-    echo "O'zbek tilini taniydigan base model (taxminan 142 MB) yuklanmoqda..."
-    sh "$WHISPER_DIR/models/download-ggml-model.sh" base
+if [ ! -f "$WHISPER_DIR/models/ggml-small.bin" ]; then
+    echo "O'zbek tilida aniqroq tanish uchun small model (taxminan 466 MB) yuklanmoqda..."
+    sh "$WHISPER_DIR/models/download-ggml-model.sh" small
 fi
 
 echo ""
-echo "Tayyor. Ovoz transkripsiyasi telefonda, tashqi STT xizmatiga ulanmasdan ishlaydi."
+echo "Tayyor. Ovoz small model bilan telefonda, tashqi STT xizmatiga ulanmasdan ishlaydi."
