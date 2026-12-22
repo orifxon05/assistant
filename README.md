@@ -63,7 +63,7 @@ Yangilagandan so'ng loyiha papkasida bir marta ishga tushiring:
 ```bash
 bash install_voice.sh
 ```
-Bu `whisper.cpp` dasturini yig'adi va o'zbek tilini taniydigan `base` modelini (taxminan 142 MB) yuklab oladi. Audio tashqi transkripsiya xizmatiga yuborilmaydi, lekin matnni buyruq sifatida tushunish uchun internet va OpenRouter kaliti kerak. Tiniq bo'lmagan yoki noto'g'ri tanilgan buyruqni tekshiring; xabar yuborish va sozlamani o'zgartirish kabi amallar uchun bot avvalgidek tasdiq so'raydi.
+Bu `whisper.cpp` va `ffmpeg`ni o'rnatadi, o'zbek tilini taniydigan `base` modelini (taxminan 142 MB) yuklab oladi hamda Telegram OGG audiosini WAV formatiga aylantiradi. Audio tashqi transkripsiya xizmatiga yuborilmaydi, lekin matnni buyruq sifatida tushunish uchun internet va OpenRouter kaliti kerak. Tiniq bo'lmagan yoki noto'g'ri tanilgan buyruqni tekshiring; xabar yuborish va sozlamani o'zgartirish kabi amallar uchun bot avvalgidek tasdiq so'raydi.
 
 ---
 

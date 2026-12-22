@@ -11,7 +11,7 @@ WHISPER_DIR="$HOME/.local/share/jarvis/whisper.cpp"
 
 echo "Kerakli Termux paketlari o'rnatilmoqda..."
 pkg update -y
-pkg install -y clang cmake git make curl
+pkg install -y clang cmake git make curl ffmpeg
 
 mkdir -p "$(dirname "$WHISPER_DIR")"
 if [ ! -d "$WHISPER_DIR/.git" ]; then

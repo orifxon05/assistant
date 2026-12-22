@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -22,34 +23,73 @@ def transcribe_voice_bytes(audio_bytes):
         raise SpeechTranscriptionError(
             "Mahalliy Whisper o'rnatilmagan. Loyiha papkasida `bash install_voice.sh` ni bir marta ishga tushiring."
         )
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SpeechTranscriptionError(
+            "ffmpeg o'rnatilmagan. Termux'da `pkg install ffmpeg -y` buyrug'ini bajaring."
+        )
 
     try:
         with tempfile.TemporaryDirectory(prefix="jarvis-voice-") as temporary_directory:
             temporary_path = Path(temporary_directory)
-            audio_path = temporary_path / "voice.ogg"
+            source_path = temporary_path / "voice.ogg"
+            audio_path = temporary_path / "voice.wav"
             output_path = temporary_path / "transcript"
-            audio_path.write_bytes(audio_bytes)
+            source_path.write_bytes(audio_bytes)
 
-            result = subprocess.run(
+            conversion = subprocess.run(
                 [
-                    str(WHISPER_CLI),
-                    "-m",
-                    str(WHISPER_MODEL),
-                    "-f",
+                    ffmpeg,
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-i",
+                    str(source_path),
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    "-c:a",
+                    "pcm_s16le",
                     str(audio_path),
-                    "-l",
-                    WHISPER_LANGUAGE,
-                    "-otxt",
-                    "-of",
-                    str(output_path),
-                    "-nt",
-                    "-np",
                 ],
                 capture_output=True,
                 text=True,
-                timeout=TRANSCRIPTION_TIMEOUT_SECONDS,
+                timeout=30,
                 check=False,
             )
+            if conversion.returncode:
+                detail = conversion.stderr.strip()[-500:]
+                raise SpeechTranscriptionError(
+                    f"Ovoz faylini WAV formatiga aylantirib bo'lmadi: {detail or 'nomaʼlum xatolik'}"
+                )
+
+            try:
+                result = subprocess.run(
+                    [
+                        str(WHISPER_CLI),
+                        "-m",
+                        str(WHISPER_MODEL),
+                        "-f",
+                        str(audio_path),
+                        "-l",
+                        WHISPER_LANGUAGE,
+                        "-otxt",
+                        "-of",
+                        str(output_path),
+                        "-nt",
+                        "-np",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=TRANSCRIPTION_TIMEOUT_SECONDS,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise SpeechTranscriptionError("Ovozni tanish 5 daqiqada tugamadi.") from error
+
             if result.returncode:
                 detail = result.stderr.strip()[-500:]
                 raise SpeechTranscriptionError(
@@ -65,6 +105,6 @@ def transcribe_voice_bytes(audio_bytes):
                 raise SpeechTranscriptionError("Ovozdan tushunarli nutq aniqlanmadi.")
             return transcript
     except subprocess.TimeoutExpired as error:
-        raise SpeechTranscriptionError("Ovozni tanish 5 daqiqada tugamadi.") from error
+        raise SpeechTranscriptionError("Ovoz faylini WAV formatiga aylantirish 30 soniyada tugamadi.") from error
     except OSError as error:
         raise SpeechTranscriptionError(f"Ovoz faylini qayta ishlashda xatolik: {error}") from error
