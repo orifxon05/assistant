@@ -31,6 +31,7 @@ from privacy import (
     is_phone_number_request,
     phone_share_permission_status,
 )
+from speech_to_text import SpeechTranscriptionError, transcribe_voice_bytes
 
 load_dotenv()
 
@@ -3667,6 +3668,46 @@ async def bot_polling_loop():
                         "document" in msg
                         and msg.get("document", {}).get("mime_type", "").startswith("image/")
                     )
+                    if "voice" in msg and (
+                        not pending
+                        or pending.get("type") not in {"awaiting_profile_photo", "awaiting_media"}
+                    ):
+                        voice = msg["voice"]
+                        file_size = voice.get("file_size")
+                        if isinstance(file_size, int) and file_size > MAX_BOT_DOWNLOAD_BYTES:
+                            send_message(chat_id, "Ovozli xabar 20 MB limitdan katta.")
+                            continue
+
+                        audio_bytes, download_error = await asyncio.to_thread(
+                            download_telegram_file,
+                            voice.get("file_id"),
+                            TELEGRAM_TOKEN,
+                        )
+                        if download_error:
+                            send_message(chat_id, f"Ovozli xabarni yuklab bo'lmadi: {download_error}")
+                            continue
+                        if not audio_bytes:
+                            send_message(chat_id, "Ovozli xabar bo'sh yoki yuklab olinmadi.")
+                            continue
+                        if len(audio_bytes) > MAX_BOT_DOWNLOAD_BYTES:
+                            send_message(chat_id, "Ovozli xabar 20 MB limitdan katta.")
+                            continue
+
+                        try:
+                            transcript = await asyncio.to_thread(transcribe_voice_bytes, audio_bytes)
+                        except SpeechTranscriptionError as error:
+                            send_message(chat_id, str(error))
+                            continue
+
+                        transcript_message = f"🎙 Eshitilgan buyruq:\n{transcript}"
+                        for start in range(0, len(transcript_message), 3900):
+                            send_message(chat_id, transcript_message[start:start + 3900])
+
+                        print("[VOICE] Ovozli buyruq qurilmada matnga aylantirildi.")
+                        ai_reply, keyboard = await get_ai_response(chat_id, transcript)
+                        send_message(chat_id, ai_reply, keyboard)
+                        continue
+
                     if pending and pending.get("type") == "awaiting_profile_photo":
                         if text.strip().casefold() in {"/cancel", "cancel", "bekor qil", "bekor"}:
                             del pending_actions[chat_id]

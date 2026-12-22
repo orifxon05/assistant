@@ -39,10 +39,11 @@ if [ "$UPDATED" -eq 0 ]; then
     echo "📡 Repositoriyadan to'g'ridan-to'g'ri yangilanishlar yuklanmoqda: $REPO_URL ..."
     TMP_DIR=$(mktemp -d)
     if git clone --depth 1 "$REPO_URL" "$TMP_DIR" 2>/dev/null; then
-        for MODULE in ai_provider.py chat_actions.py confirmations.py message_formatting.py privacy.py; do
+        for MODULE in ai_provider.py chat_actions.py confirmations.py message_formatting.py privacy.py speech_to_text.py; do
             cp "$TMP_DIR/$MODULE" . 2>/dev/null
         done
         cp "$TMP_DIR/bot.py" . 2>/dev/null
+        cp "$TMP_DIR/install_voice.sh" . 2>/dev/null
         cp "$TMP_DIR/requirements.txt" . 2>/dev/null
         cp "$TMP_DIR/setup.sh" . 2>/dev/null
         cp "$TMP_DIR/update.sh" . 2>/dev/null

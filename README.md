@@ -21,6 +21,8 @@
 
 3. **🔄 Avtomatik Yangilanish (OTA):**
    - Kodlardagi yangilanishlarni GitHub orqali bot menyusidan bir tugma orqali yoki Termux terminalidan tortib olish.
+4. **🎙 Ovozli buyruqlar:**
+   - Telegram ovozli xabarlarini telefonda Whisper.cpp orqali o'zbekcha matnga aylantiradi, matnni ko'rsatadi va buyruq sifatida bajaradi. Audio transkripsiya uchun tashqi AI xizmatiga yuborilmaydi; tanilgan matn buyruqni tushunish uchun odatdagidek OpenRouter'ga uzatiladi.
 
 ---
 
@@ -54,6 +56,14 @@ jarvis update
 bash update.sh
 ```
 *(Bu buyruq sizning shaxsiy `.env` va sessiyangizga tegmasdan, faqat yangi kodlarni yangilab beradi).*
+
+### Ovozli buyruqlarni birinchi marta sozlash (Termux)
+
+Yangilagandan so'ng loyiha papkasida bir marta ishga tushiring:
+```bash
+bash install_voice.sh
+```
+Bu `whisper.cpp` dasturini yig'adi va o'zbek tilini taniydigan `base` modelini (taxminan 142 MB) yuklab oladi. Audio tashqi transkripsiya xizmatiga yuborilmaydi, lekin matnni buyruq sifatida tushunish uchun internet va OpenRouter kaliti kerak. Tiniq bo'lmagan yoki noto'g'ri tanilgan buyruqni tekshiring; xabar yuborish va sozlamani o'zgartirish kabi amallar uchun bot avvalgidek tasdiq so'raydi.
 
 ---
 
