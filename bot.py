@@ -95,7 +95,7 @@ QAT'IY QOIDALAR:
    - Username o'zgartirish -> 'request_update_username'
    - Profil rasmini o'chirish -> 'request_delete_profile_photo'
    - Profil rasmlari soni -> 'get_profile_photos'
-   - Yangi profil rasmi qo'yish so'ralsa: "Menga rasmni yuboring, darhol profilingizga qo'yaman" deb javob ber.
+   - Yangi profil rasmi qo'yish so'ralsa -> 'request_update_profile_photo'; foydalanuvchi rasm yuborgach, profilga qo'yishdan oldin tasdiq so'ra.
    - A'zo bo'lgan kanallar ro'yxati -> 'get_my_channels'
    - A'zo bo'lgan guruhlar ro'yxati -> 'get_my_groups'
    - Kanal/guruhga a'zo bo'lish -> 'request_join_channel', chiqish -> 'request_leave_channel'
@@ -1929,6 +1929,10 @@ tools = [
         "description": "Profil rasmini o'chirishni so'raydi (tasdiq talab qiladi)",
         "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {
+        "name": "request_update_profile_photo",
+        "description": "Yangi Telegram profil rasmi qo'yish uchun egasidan rasmni shu bot chatiga yuklashini so'raydi; rasm kelgach, o'rnatishdan oldin tasdiq oladi.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
         "name": "get_profile_photos",
         "description": "Profilga qo'yilgan rasmlar sonini ko'rsatadi",
         "parameters": {"type": "object", "properties": {}}}},
@@ -2312,6 +2316,14 @@ async def get_ai_response(chat_id, user_text):
             return (
                 f"Endi yuboriladigan rasm, video, audio yoki hujjatni shu bot chatiga yuklang. "
                 f"Fayl kelgach, {contact_name}ga jo'natishdan oldin tasdiq so'raladi (20 MB gacha). "
+                "Bekor qilish uchun “bekor qil” deb yozing.",
+                None,
+            )
+
+        if func_name == "request_update_profile_photo":
+            pending_actions[chat_id] = {"type": "awaiting_profile_photo"}
+            return (
+                "Profil rasmi uchun rasmni shu bot chatiga yuboring. Rasmni o'rnatishdan oldin tasdiqlashingizni so'rayman. "
                 "Bekor qilish uchun “bekor qil” deb yozing.",
                 None,
             )
@@ -3651,6 +3663,48 @@ async def bot_polling_loop():
                         continue
 
                     pending = pending_actions.get(chat_id)
+                    is_image_doc = (
+                        "document" in msg
+                        and msg.get("document", {}).get("mime_type", "").startswith("image/")
+                    )
+                    if pending and pending.get("type") == "awaiting_profile_photo":
+                        if text.strip().casefold() in {"/cancel", "cancel", "bekor qil", "bekor"}:
+                            del pending_actions[chat_id]
+                            send_message(chat_id, "Profil rasmi o'zgartirish bekor qilindi.")
+                            continue
+
+                        if "photo" not in msg and not is_image_doc:
+                            send_message(chat_id, "Davom etish uchun rasm yuboring. Bekor qilish uchun “bekor qil” deb yozing.")
+                            continue
+
+                        attachment = extract_media_attachment(msg)
+                        if not attachment:
+                            send_message(chat_id, "Rasmni o'qib bo'lmadi. Qayta yuboring yoki “bekor qil” deb yozing.")
+                            continue
+                        if (
+                            attachment
+                            and isinstance(attachment.get("file_size"), int)
+                            and attachment["file_size"] > MAX_BOT_DOWNLOAD_BYTES
+                        ):
+                            send_message(chat_id, "Rasm 20 MB limitdan katta. Kichikroq rasm yuboring yoki “bekor qil” deb yozing.")
+                            continue
+
+                        local_path = await download_telegram_photo(attachment["file_id"])
+                        if not local_path:
+                            send_message(chat_id, "Rasmni profilga qo'yish uchun yuklab bo'lmadi. Qayta yuboring yoki “bekor qil” deb yozing.")
+                            continue
+
+                        pending_actions[chat_id] = {
+                            "type": "update_profile_photo",
+                            "local_path": local_path,
+                        }
+                        confirm_keyboard = {"inline_keyboard": [[
+                            {"text": "✅ Profil rasmi qilish", "callback_data": "confirm_yes"},
+                            {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
+                        ]]}
+                        send_message(chat_id, "Yuborgan rasmingiz profil rasmi qilib o'rnatilsinmi?", confirm_keyboard)
+                        continue
+
                     if pending and pending.get("type") == "awaiting_filter_names":
                         mode = pending["mode"]
                         names = [n.strip() for n in text.split(",") if n.strip()]
@@ -3717,24 +3771,8 @@ async def bot_polling_loop():
                         send_message(chat_id, confirm_text, keyboard)
                         continue
 
-                    is_image_doc = "document" in msg and msg.get("document", {}).get("mime_type", "").startswith("image/")
                     if "photo" in msg or is_image_doc:
-                        print("Profil rasmi uchun rasm keldi")
-                        file_id = msg["photo"][-1]["file_id"] if "photo" in msg else msg["document"]["file_id"]
-                        local_path = await download_telegram_photo(file_id)
-                        if not local_path:
-                            send_message(chat_id, "Rasmni profilga qo'yish uchun yuklab bo'lmadi.")
-                            continue
-
-                        pending_actions[chat_id] = {
-                            "type": "update_profile_photo",
-                            "local_path": local_path
-                        }
-                        confirm_keyboard = {"inline_keyboard": [[
-                            {"text": "✅ Profil rasmi qilish", "callback_data": "confirm_yes"},
-                            {"text": "❌ Bekor qilish", "callback_data": "confirm_no"}
-                        ]]}
-                        send_message(chat_id, "Yuborgan rasmingiz profil rasmi qilib o'rnatilsinmi?", confirm_keyboard)
+                        send_message(chat_id, "Profil rasmini o'zgartirish uchun avval shuni so'rang, keyin rasm yuboring.")
                         continue
 
                     if text:

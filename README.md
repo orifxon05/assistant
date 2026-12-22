@@ -12,7 +12,7 @@
    - Suhbat yakunlangach, egasiga 3 soniyada tushunarli **ixcham hisobot** tayyorlab yuboradi.
 
 2. **⚙️ Telegram Boshqaruvi (Telegram API ruxsat bergan doirada):**
-   - Profil, bio, ism-familiya, username, fotosuratlar.
+   - Profil, bio, ism-familiya, username va fotosuratlar; yangi profil rasmi qo'yish uchun rasmni bot chatiga yuborib, tasdiqlash.
    - Xabarlarni oddiy yoki qalin, kursiv, tagi/ustidan chiziqli, spoiler va kod ko'rinishida yuborish.
    - O'z xabarini tahrirlash, boshqa xabarga javob berish, xabarga emoji reaksiya qo'yish/olish, xabarni kelajak vaqtiga rejalash.
    - Rasm, video, audio va hujjatlarni bot chatiga yuklab, tasdiqdan keyin kontaktga yuborish (Bot API yuklab olish limiti: 20 MB).
